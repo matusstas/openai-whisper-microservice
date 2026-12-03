@@ -1,162 +1,183 @@
-import io
-import os
-import whisper
 import operator
+from typing import Annotated, Literal
 
-from fastapi.responses import StreamingResponse
-from fastapi import File, UploadFile, HTTPException, BackgroundTasks, Depends, Form, APIRouter
+import whisper
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
+from pydantic import BaseModel
+from whisper.model import Whisper
+from whisper.utils import WriteJSON, WriteSRT, WriteTSV, WriteTXT, WriteVTT
 
-from src.database import get_db, Query
-from src.helpers import download, load_audio
+from src.audio import load_audio, output_filename
+from src.dependencies import Manager
+from src.transcription import render, transcribe
 
-# Create FastAPI router
-router = APIRouter(
-    tags=["Model"],
-)
+router = APIRouter(tags=["Model"])
+
+WRITERS = {
+    "json": WriteJSON,
+    "srt": WriteSRT,
+    "tsv": WriteTSV,
+    "txt": WriteTXT,
+    "vtt": WriteVTT,
+}
+
+LanguageCode = Literal[tuple(sorted(whisper.tokenizer.LANGUAGES))]
 
 
-@router.get("/models-available", status_code=200)
-async def get_available_models():
+class Detail(BaseModel):
+    detail: str
+
+
+class ModelInfo(BaseModel):
+    name: str
+    file: str
+    size_bytes: int
+    multilingual: bool
+    loaded: bool
+
+
+@router.get("/models-available")
+async def get_available_models(models: Manager) -> list[str]:
     """
     Return a list of all available Whisper ASR models.
     """
-    models = whisper.available_models()
-    return models
+    return models.available()
 
 
-@router.get("/models-downloading", status_code=200)
-async def get_downloading_models(db = Depends(get_db)):
+@router.get("/models-downloading")
+async def get_downloading_models(models: Manager) -> list[str]:
     """
     Return a list of all downloading Whisper ASR models.
     """
-    models = db.search(Query().downloaded == False)
-    models = [model["name"] for model in models]
-    return models
+    return models.downloading()
 
 
-@router.get("/models-downloaded", status_code=200)
-async def get_downloaded_models(db = Depends(get_db)):
+@router.get("/models-downloaded")
+async def get_downloaded_models(models: Manager) -> list[str]:
     """
     Return a list of all downloaded Whisper ASR models.
     """
-    models = db.search(Query().downloaded == True)
-    models = [model["name"] for model in models]
-    return models
+    return models.downloaded()
 
 
-@router.post("/model", status_code=201)
-async def download_model(model_name: str, background_tasks: BackgroundTasks, db = Depends(get_db)):
+@router.post(
+    "/model",
+    status_code=201,
+    responses={400: {"model": Detail}, 409: {"model": Detail}},
+)
+async def download_model(model_name: str, background_tasks: BackgroundTasks, models: Manager) -> Detail:
     """
     Download a Whisper ASR model using background task.
     """
-    models_downloaded = await get_downloaded_models(db)
-    if model_name in models_downloaded:
-        raise HTTPException(status_code=409, detail="Model already exist")
-    
-    models_downloading = await get_downloading_models(db)
-    if model_name in models_downloading:
-        raise HTTPException(status_code=400, detail="Model not downloaded yet")
-    
-    models_available = await get_available_models()
-    if model_name not in models_available:
+    if model_name not in models.available():
         raise HTTPException(status_code=400, detail="Invalid model")
-    
-    background_tasks.add_task(download, model_name, db)
-    return {"detail": "Model is being downloaded"}
+    if models.is_downloaded(model_name):
+        raise HTTPException(status_code=409, detail="Model already exist")
+    if not models.claim_download(model_name):
+        raise HTTPException(status_code=400, detail="Model is still downloading")
+
+    background_tasks.add_task(models.download_in_background, model_name)
+    return Detail(detail="Model is being downloaded")
 
 
-@router.get("/model/{model_name}", status_code=200)
-async def get_model(model_name: str, db = Depends(get_db)):
+@router.get(
+    "/model/{model_name}",
+    responses={400: {"model": Detail}, 404: {"model": Detail}},
+)
+async def get_model(model_name: str, models: Manager) -> ModelInfo:
     """
-    Return a Whisper ASR model.
+    Return information about a downloaded Whisper ASR model.
     """
-    result = db.search(Query().name == model_name)
-    if len(result) == 0:
-        raise HTTPException(status_code=404, detail="Model not found")
-    elif result[0]["downloaded"] == False:
-        raise HTTPException(status_code=400, detail="Model not downloaded yet")
-    else:
-        model = whisper.load_model(model_name)
-        return model
+    models.ensure_ready(model_name)
+    path = models.checkpoint_path(model_name)
+    return ModelInfo(
+        name=model_name,
+        file=path.name,
+        size_bytes=path.stat().st_size,
+        multilingual=not model_name.endswith(".en"),
+        loaded=models.is_loaded(model_name),
+    )
 
 
-@router.delete("/model/{model_name}", status_code=200)
-async def delete_model(model_name: str, db = Depends(get_db)):
+@router.delete(
+    "/model/{model_name}",
+    responses={400: {"model": Detail}, 404: {"model": Detail}},
+)
+def delete_model(model_name: str, models: Manager) -> Detail:
     """
-    Delete a downloaded Whisper ASR model.
+    Delete a downloaded Whisper ASR model. Aliases share one file, so deleting
+    `large` also deletes `large-v3` (and `turbo` / `large-v3-turbo`).
     """
-    result = db.search(Query().name == model_name)
-    if len(result) == 0:
-        raise HTTPException(status_code=404, detail="Model not found")
-    elif result[0]["downloaded"] == False:
-        raise HTTPException(status_code=400, detail="Model not downloaded yet")
-    else:
-        os.remove(f"../root/.cache/whisper/{model_name}.pt")
-        db.remove(Query().name == model_name)   
-        return {"detail":"Model was deleted"}
+    models.delete(model_name)
+    return Detail(detail="Model was deleted")
 
 
-@router.post("/model/{model_name}/language", status_code=200)
-async def detect_language(model_name: str, file: UploadFile = File(...), db = Depends(get_db)):
+@router.post(
+    "/model/{model_name}/language",
+    responses={400: {"model": Detail}, 404: {"model": Detail}},
+)
+def detect_language(model_name: str, file: Annotated[UploadFile, File()], models: Manager) -> dict[str, float]:
     """
-    Return a sorted list of all detected languages by their score.
+    Return all languages sorted by their probability. Uses the first 30 seconds of audio.
     """
-    if ".en" in model_name:
+    if model_name.endswith(".en"):
         raise HTTPException(status_code=400, detail="Model not multilingual")
+    models.ensure_ready(model_name)
 
-    result = db.search(Query().name == model_name)
-    if len(result) == 0:
-        raise HTTPException(status_code=404, detail="Model not found")
-    elif result[0]["downloaded"] == False:
-        raise HTTPException(status_code=400, detail="Model not downloaded yet")
-        
-    model = whisper.load_model(model_name)
+    audio = whisper.pad_or_trim(load_audio(file))
 
-    audio = load_audio(file)
-    audio = whisper.pad_or_trim(audio)
+    def run(model: Whisper) -> dict[str, float]:
+        mel = whisper.log_mel_spectrogram(audio, model.dims.n_mels).to(model.device)
+        _, probs = model.detect_language(mel)
+        return probs
 
-    mel = whisper.log_mel_spectrogram(audio).to(model.device)
-    _, probs = model.detect_language(mel)
-    probs_sorted = dict(sorted(probs.items(), key=operator.itemgetter(1), reverse=True))
-    return probs_sorted
+    probs = models.run(model_name, run)
+    return dict(sorted(probs.items(), key=operator.itemgetter(1), reverse=True))
 
 
-@router.post("/model/{model_name}/transcript", status_code=200)
-async def transcribe_audio(model_name: str,
-                           task: str = Form(..., enum=["transcribe", "translate"]),
-                           language_code: str = Form(..., enum=sorted(list(whisper.tokenizer.LANGUAGES.keys()))),
-                           media_type: str = Form(..., enum=["application/json", "text/plain"]),
-                           format: str = Form(..., enum=["json", "srt", "tsv", "txt", "vtt"]),
-                           file: UploadFile = File(...),
-                           db = Depends(get_db)):
+@router.post(
+    "/model/{model_name}/transcript",
+    responses={
+        200: {"content": {"application/json": {}, "text/plain": {}}},
+        400: {"model": Detail},
+        404: {"model": Detail},
+    },
+)
+def transcribe_audio(
+    model_name: str,
+    task: Annotated[Literal["transcribe", "translate"], Form()],
+    media_type: Annotated[Literal["application/json", "text/plain"], Form()],
+    format: Annotated[Literal["json", "srt", "tsv", "txt", "vtt"], Form()],
+    file: Annotated[UploadFile, File()],
+    models: Manager,
+    language_code: Annotated[LanguageCode | None, Form(description="Leave empty to detect the language")] = None,
+    initial_prompt: Annotated[str | None, Form(max_length=1000)] = None,
+):
     """
-    Transcribe audio with a Whisper ASR model.
+    Transcribe or translate audio with a Whisper ASR model.
+
+    With `media_type=application/json` the full Whisper result is returned and
+    `format` is ignored. With `text/plain` the result is returned as a file in
+    the chosen `format`.
     """
-    result = db.search(Query().name == model_name)
-    if len(result) == 0:
-        raise HTTPException(status_code=404, detail="Model not found")
-    elif result[0]["downloaded"] == False:
-        raise HTTPException(status_code=400, detail="Model not downloaded yet")
-
-    model = whisper.load_model(model_name)
-
+    models.ensure_ready(model_name)
     audio = load_audio(file)
-    options = {
-        "task": task,
-        "language": language_code,
-    }
-    result = model.transcribe(audio, **options)
+
+    result = transcribe(
+        models,
+        model_name,
+        audio,
+        task=task,
+        language=language_code,
+        initial_prompt=initial_prompt,
+    )
 
     if media_type == "application/json":
         return result
-        
-    filename = file.filename.split(".")[0]
-    file_out = io.StringIO()
-    eval(f"whisper.utils.Write{format.upper()}('.').write_result(result, file=file_out)")
-    file_out.seek(0)
-    
-    return StreamingResponse(file_out,
-                             media_type = "text/plain",
-                             headers = {
-                                "Content-Disposition": f"attachment; filename={filename}.{format};"
-                             })
+
+    return Response(
+        content=render(WRITERS[format], result),
+        media_type="text/plain",
+        headers={"Content-Disposition": f'attachment; filename="{output_filename(file.filename, format)}"'},
+    )

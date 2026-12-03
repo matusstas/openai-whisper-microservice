@@ -1,0 +1,21 @@
+# Only tool configuration, the service is not installed as a package.
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM"]
+ignore = [
+    "B008",  # FastAPI uses function calls in defaults
+    "S310",  # urlopen is only used with the fixed model URLs
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+markers = ["integration: downloads a real model and runs it (set WHISPER_INTEGRATION=1)"]

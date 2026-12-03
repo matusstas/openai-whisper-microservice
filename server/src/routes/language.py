@@ -1,29 +1,24 @@
 import whisper
-import collections
+from fastapi import APIRouter, HTTPException
 
-from fastapi import HTTPException, APIRouter
+router = APIRouter(tags=["Language"])
 
-# Create FastAPI router
-router = APIRouter(
-    tags=["Language"],
-)
+LANGUAGES = dict(sorted(whisper.tokenizer.LANGUAGES.items()))
 
-@router.get("/languages", status_code=200)
-async def get_available_languages():
+
+@router.get("/languages")
+async def get_available_languages() -> dict[str, str]:
     """
     Return all available languages.
     """
-    languages = whisper.tokenizer.LANGUAGES
-    languages_sorted = dict(collections.OrderedDict(sorted(languages.items())))
-    return languages_sorted
+    return LANGUAGES
 
 
-@router.get("/language/{language_code}", status_code=200)
-async def get_language(language_code: str):
+@router.get("/language/{language_code}", responses={404: {"description": "Language not found"}})
+async def get_language(language_code: str) -> str:
     """
     Return an english language name.
     """
-    languages = whisper.tokenizer.LANGUAGES
-    if language_code not in languages:
+    if language_code not in LANGUAGES:
         raise HTTPException(status_code=404, detail="Language not found")
-    return languages[language_code]
+    return LANGUAGES[language_code]
