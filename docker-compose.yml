@@ -2,13 +2,19 @@ services:
   server:
     build:
       context: ./server
-      dockerfile: ./Dockerfile
+    image: openai-whisper-microservice:cpu
+    restart: unless-stopped
     ports:
-      - 80:80
+      - "${PORT:-80}:80"
+    environment:
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-turbo}
+      PRELOAD_MODELS: ${PRELOAD_MODELS:-}
+      MAX_LOADED_MODELS: ${MAX_LOADED_MODELS:-1}
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-200}
+      API_KEY: ${API_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
     volumes:
-      - models:/root/.cache/whisper
-      - db:/app/db
+      - models:/models
 
 volumes:
   models:
-  db:
