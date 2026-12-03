@@ -6,7 +6,7 @@
 ![license](https://img.shields.io/github/license/matusstas/openai-whisper-microservice)
 ![last commit](https://img.shields.io/badge/last%20commit-december%202026-green)
 
-Self-hosted speech recognition microservice built on [OpenAI Whisper](https://github.com/openai/whisper). It runs in Docker, on CPU or NVIDIA GPU, and gives you a REST API to download models, detect the language of a recording and transcribe or translate audio.
+Self-hosted speech-to-text microservice built on [OpenAI Whisper](https://github.com/openai/whisper). It runs in Docker, on CPU or NVIDIA GPU, and gives you a REST API to download models, detect the language of a recording and transcribe or translate audio into text or subtitles (SRT, VTT).
 
 It also provides the same audio endpoints as OpenAI's API (`/v1/audio/transcriptions` and `/v1/audio/translations`), so you can use the official OpenAI SDKs or any OpenAI-compatible tool and just point it at your own server.
 
