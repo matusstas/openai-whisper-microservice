@@ -1,3 +1,8 @@
-torch==2.6.0
-ffmpeg-python==0.2.0
-openai-whisper==20240930
+# PyTorch is installed first in the Dockerfile from the PyTorch index (CPU or CUDA build)
+torch==2.15.0
+openai-whisper==20250625
+
+fastapi==0.165.0
+starlette==1.10.0
+python-multipart==0.0.34
+uvicorn[standard]==0.55.0
