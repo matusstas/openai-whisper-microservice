@@ -12,6 +12,10 @@ updates:
     directory: /server
     schedule:
       interval: weekly
+    ignore:
+      # A new Python version also needs a change in CI, so it's done by hand
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: github-actions
     directory: /
