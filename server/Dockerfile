@@ -1,4 +1,4 @@
-FROM python:3.13-slim-trixie
+FROM python:3.15-slim-trixie
 
 # cpu for a small CPU only image, cu132 for NVIDIA GPUs (see docker-compose.gpu.yml)
 ARG TORCH_VARIANT=cpu
