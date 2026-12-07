@@ -1,3 +1,6 @@
+from dataclasses import replace
+
+
 def test_transcription_json(client, install, wav):
     install("tiny")
     response = client.post("/v1/audio/transcriptions", data={"model": "tiny"}, files={"file": ("a.wav", wav)})
@@ -100,3 +103,61 @@ def test_errors(client, install, wav):
         {"model": "tiny", "language": "xx"},
     ):
         assert client.post("/v1/audio/transcriptions", data=data, files=files).status_code == 422, data
+
+
+def test_vad_filter(client, install, wav, fake_models, monkeypatch):
+    monkeypatch.setattr("src.transcription.speech_clips", lambda audio: [(0.2, 0.5), (0.6, 0.9)])
+    install("tiny")
+    files = {"file": ("a.wav", wav)}
+
+    client.post("/v1/audio/transcriptions", data={"model": "tiny"}, files=files)
+    assert "clip_timestamps" not in fake_models["tiny"].calls[0]
+
+    response = client.post("/v1/audio/transcriptions", data={"model": "tiny", "vad_filter": "true"}, files=files)
+    assert response.json() == {"text": "Hello world."}
+    call = fake_models["tiny"].calls[1]
+    assert call["clip_timestamps"] == [0.2, 0.5, 0.6, 0.9]
+    # detected from the first speech, the fake model always says "en"
+    assert call["language"] == "en"
+
+    client.post("/v1/audio/translations", data={"model": "tiny", "vad_filter": "true"}, files=files)
+    assert fake_models["tiny"].calls[2]["clip_timestamps"] == [0.2, 0.5, 0.6, 0.9]
+
+
+def test_vad_filter_default_from_settings(make_client, settings, install, wav, fake_models, monkeypatch):
+    monkeypatch.setattr("src.transcription.speech_clips", lambda audio: [(0.2, 0.9)])
+    client = make_client(replace(settings, vad_filter=True))
+    install("tiny")
+    files = {"file": ("a.wav", wav)}
+
+    client.post("/v1/audio/transcriptions", data={"model": "tiny", "language": "sk"}, files=files)
+    assert fake_models["tiny"].calls[0]["clip_timestamps"] == [0.2, 0.9]
+    assert fake_models["tiny"].calls[0]["language"] == "sk"
+
+    client.post("/v1/audio/transcriptions", data={"model": "tiny", "vad_filter": "false"}, files=files)
+    assert "clip_timestamps" not in fake_models["tiny"].calls[1]
+
+
+def test_vad_filter_without_speech(client, install, wav, fake_models, monkeypatch):
+    monkeypatch.setattr("src.transcription.speech_clips", lambda audio: [])
+    install("tiny")
+    response = client.post(
+        "/v1/audio/transcriptions",
+        data={"model": "tiny", "response_format": "verbose_json", "vad_filter": "true"},
+        files={"file": ("a.wav", wav)},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["text"] == ""
+    assert body["segments"] == []
+    assert body["language"] == "english"
+    assert fake_models["tiny"].calls == []
+
+
+def test_vad_clips_end_inside_audio(client, install, wav, fake_models, monkeypatch):
+    # Whisper never finishes when a clip ends after the last frame of audio
+    monkeypatch.setattr("src.transcription.speech_clips", lambda audio: [(0.2, 0.5), (0.996, 5.0)])
+    install("tiny")
+    files = {"file": ("a.wav", wav)}
+    client.post("/v1/audio/transcriptions", data={"model": "tiny", "vad_filter": "true"}, files=files)
+    assert fake_models["tiny"].calls[0]["clip_timestamps"] == [0.2, 0.5]

@@ -56,3 +56,15 @@ def test_openai_word_timestamps(client):
     body = response.json()
     assert body["language"] == "english"
     assert body["words"][0]["end"] > body["words"][0]["start"]
+
+
+def test_vad_filter(client):
+    with AUDIO.open("rb") as audio:
+        response = client.post(
+            "/model/tiny/transcript",
+            data={"task": "transcribe", "media_type": "application/json", "format": "json", "vad_filter": "true"},
+            files={"file": ("audio.mp3", audio, "audio/mpeg")},
+        )
+    body = response.json()
+    assert body["language"] == "en"
+    assert "worthwhile" in body["text"]

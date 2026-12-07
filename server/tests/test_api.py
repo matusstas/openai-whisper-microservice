@@ -105,6 +105,19 @@ def test_transcript_language_is_optional(client, install, wav, fake_models):
     assert fake_models["tiny"].calls[0]["language"] is None
 
 
+def test_transcript_vad_filter(client, install, wav, fake_models, monkeypatch):
+    monkeypatch.setattr("src.transcription.speech_clips", lambda audio: [(0.2, 0.9)])
+    install("tiny")
+    files = {"file": ("a.wav", wav)}
+
+    client.post("/model/tiny/transcript", data=transcript_form(), files=files)
+    assert "clip_timestamps" not in fake_models["tiny"].calls[0]
+
+    response = client.post("/model/tiny/transcript", data=transcript_form(vad_filter="true"), files=files)
+    assert response.status_code == 200
+    assert fake_models["tiny"].calls[1]["clip_timestamps"] == [0.2, 0.9]
+
+
 def test_transcript_file_formats(client, install, wav):
     install("tiny")
     expected = {

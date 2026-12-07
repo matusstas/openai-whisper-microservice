@@ -2,15 +2,14 @@ import operator
 from typing import Annotated, Literal
 
 import whisper
-from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel
-from whisper.model import Whisper
 from whisper.utils import WriteJSON, WriteSRT, WriteTSV, WriteTXT, WriteVTT
 
 from src.audio import load_audio, output_filename
 from src.dependencies import Manager
-from src.transcription import render, transcribe
+from src.transcription import language_probabilities, render, transcribe
 
 router = APIRouter(tags=["Model"])
 
@@ -126,13 +125,7 @@ def detect_language(model_name: str, file: Annotated[UploadFile, File()], models
     models.ensure_ready(model_name)
 
     audio = whisper.pad_or_trim(load_audio(file))
-
-    def run(model: Whisper) -> dict[str, float]:
-        mel = whisper.log_mel_spectrogram(audio, model.dims.n_mels).to(model.device)
-        _, probs = model.detect_language(mel)
-        return probs
-
-    probs = models.run(model_name, run)
+    probs = models.run(model_name, lambda model: language_probabilities(model, audio))
     return dict(sorted(probs.items(), key=operator.itemgetter(1), reverse=True))
 
 
@@ -145,6 +138,7 @@ def detect_language(model_name: str, file: Annotated[UploadFile, File()], models
     },
 )
 def transcribe_audio(
+    request: Request,
     model_name: str,
     task: Annotated[Literal["transcribe", "translate"], Form()],
     media_type: Annotated[Literal["application/json", "text/plain"], Form()],
@@ -153,6 +147,10 @@ def transcribe_audio(
     models: Manager,
     language_code: Annotated[LanguageCode | None, Form(description="Leave empty to detect the language")] = None,
     initial_prompt: Annotated[str | None, Form(max_length=1000)] = None,
+    vad_filter: Annotated[
+        bool | None,
+        Form(description="Transcribe only parts with speech (Silero VAD), the default is VAD_FILTER"),
+    ] = None,
 ):
     """
     Transcribe or translate audio with a Whisper ASR model.
@@ -171,6 +169,7 @@ def transcribe_audio(
         task=task,
         language=language_code,
         initial_prompt=initial_prompt,
+        vad_filter=request.app.state.settings.vad_filter if vad_filter is None else vad_filter,
     )
 
     if media_type == "application/json":

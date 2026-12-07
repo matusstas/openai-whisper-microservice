@@ -70,12 +70,19 @@ def test_settings_from_env(monkeypatch, tmp_path):
     monkeypatch.setenv("MAX_UPLOAD_SIZE_MB", "25")
     monkeypatch.setenv("CORS_ORIGINS", "https://a.example,https://b.example")
     monkeypatch.setenv("API_KEY", "")
+    monkeypatch.setenv("VAD_FILTER", "true")
     settings = Settings.from_env()
     assert settings.models_dir == tmp_path
     assert settings.preload_models == ["tiny", "base"]
     assert settings.max_upload_size == 25 * 1024 * 1024
     assert settings.cors_origins == ["https://a.example", "https://b.example"]
     assert settings.api_key is None
+    assert settings.vad_filter is True
+
+    monkeypatch.setenv("VAD_FILTER", "maybe")
+    with pytest.raises(ValueError, match="VAD_FILTER"):
+        Settings.from_env()
+    monkeypatch.setenv("VAD_FILTER", "0")
 
     monkeypatch.setenv("MAX_LOADED_MODELS", "0")
     with pytest.raises(ValueError, match="MAX_LOADED_MODELS"):
