@@ -1,6 +1,7 @@
 # PyTorch is installed first in the Dockerfile from the PyTorch index (CPU or CUDA build)
 torch==2.15.0
 openai-whisper==20250625
+silero-vad==6.3
 
 fastapi==0.165.0
 starlette==1.10.0

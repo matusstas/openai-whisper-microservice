@@ -34,6 +34,17 @@ def _int(name: str, default: int, minimum: int = 0) -> int:
     return number
 
 
+def _bool(name: str, default: bool) -> bool:
+    value = os.getenv(name, "").strip().lower()
+    if not value:
+        return default
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"{name} must be true or false, got {value!r}")
+
+
 @dataclass(frozen=True)
 class Settings:
     models_dir: Path = field(default_factory=_default_models_dir)
@@ -43,6 +54,7 @@ class Settings:
     max_loaded_models: int = 1
     max_upload_size_mb: int = 200
     download_timeout: int = 60
+    vad_filter: bool = False
     api_key: str | None = None
     cors_origins: list[str] = field(default_factory=lambda: ["*"])
     log_level: str = "INFO"
@@ -61,6 +73,7 @@ class Settings:
             max_loaded_models=_int("MAX_LOADED_MODELS", 1, minimum=1),
             max_upload_size_mb=_int("MAX_UPLOAD_SIZE_MB", 200, minimum=1),
             download_timeout=_int("DOWNLOAD_TIMEOUT", 60, minimum=1),
+            vad_filter=_bool("VAD_FILTER", False),
             api_key=_str("API_KEY"),
             cors_origins=_list("CORS_ORIGINS", ["*"]),
             log_level=_str("LOG_LEVEL", "INFO").upper(),
