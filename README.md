@@ -116,11 +116,20 @@ Everything is configured with environment variables. With Docker Compose you can
 | `PRELOAD_MODELS` | not set | Comma separated list of models to download (if needed) and load into memory on startup, for example `turbo`. The container reports healthy only after this is done. |
 | `MAX_LOADED_MODELS` | `1` | How many models are kept in memory at once. When a request needs another model, the least recently used one is unloaded. |
 | `MAX_UPLOAD_SIZE_MB` | `200` | Maximum request size. Bigger uploads get `413`. |
+| `VAD_FILTER` | `false` | Default for the `vad_filter` request field. When `true`, [Silero VAD](https://github.com/snakers4/silero-vad) finds the parts with speech and Whisper transcribes only those, see [Voice activity detection](#voice-activity-detection). |
 | `DEVICE` | `auto` | `auto` uses CUDA when available, otherwise CPU. You can force `cpu`, `cuda` or `cuda:1`. |
 | `CORS_ORIGINS` | `*` | Comma separated list of allowed origins for browsers. |
 | `DOWNLOAD_TIMEOUT` | `60` | Network timeout in seconds for model downloads. |
 | `MODELS_DIR` | `/models` | Where models are stored inside the container. |
 | `LOG_LEVEL` | `INFO` | Python log level. |
+
+## Voice activity detection
+
+On long recordings with silence or music (videos, podcasts) Whisper sometimes makes up text or repeats the same sentence again and again. With `vad_filter=true` the audio first goes through [Silero VAD](https://github.com/snakers4/silero-vad), which finds the parts with speech, and Whisper transcribes only those. Pauses shorter than 2 seconds are kept, so Whisper still has enough context. Timestamps are still relative to the original file, so subtitles stay in sync. When the language is not given, it is detected from the first speech instead of the first 30 seconds of the file.
+
+Send `vad_filter` with a request to turn it on or off, or set `VAD_FILTER=true` to turn it on for every request that doesn't send it. The VAD model is small, comes with the image and runs on CPU.
+
+## Concurrency
 
 Transcriptions run one at a time, other requests wait in a queue. Whisper already uses all CPU cores or the whole GPU, so running more of them in parallel would not make it faster. If you need more throughput, run more containers behind a load balancer.
 
@@ -461,6 +470,11 @@ Transcribe or translate audio with a Whisper ASR model. Any format that ffmpeg c
     * string
     * Text that helps with spelling of names or specific vocabulary
 
+* `vad_filter`
+    * optional
+    * boolean
+    * Transcribe only parts with speech, see [Voice activity detection](#voice-activity-detection). Default is `VAD_FILTER`.
+
 * `file`
     * required
     * string ($binary)
@@ -531,6 +545,8 @@ Nothing.
 ## OpenAI compatible
 
 These follow the [OpenAI audio API](https://platform.openai.com/docs/api-reference/audio), so existing OpenAI clients work without changes. Supported fields are `file`, `model`, `language`, `prompt`, `response_format` (`json`, `text`, `srt`, `verbose_json`, `vtt`), `temperature` and `timestamp_granularities[]` (`segment`, `word`). The model must be downloaded first.
+
+There is one extra field, `vad_filter` (see [Voice activity detection](#voice-activity-detection)). With the OpenAI Python SDK send it as `extra_body={"vad_filter": True}`.
 
 <details>
   <summary><code><span style="color:green"><b>POST</b></span> /v1/audio/transcriptions</code></summary>

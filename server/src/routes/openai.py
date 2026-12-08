@@ -51,6 +51,10 @@ TemperatureField = Annotated[
     float,
     Form(ge=0, le=1, description="0 lets Whisper raise the temperature automatically when decoding fails"),
 ]
+VadField = Annotated[
+    bool | None,
+    Form(description="Transcribe only parts with speech (Silero VAD). Not part of OpenAI's API, default is VAD_FILTER"),
+]
 
 
 def _resolve_model(request: Request, model: str) -> str:
@@ -106,6 +110,7 @@ def _run(
     response_format: ResponseFormat,
     temperature: float,
     granularities: list[Granularity],
+    vad_filter: bool | None,
 ):
     model_name = _resolve_model(request, model)
     models.ensure_ready(model_name)
@@ -121,6 +126,7 @@ def _run(
         initial_prompt=prompt,
         temperature=DEFAULT_TEMPERATURE if temperature == 0 else temperature,
         word_timestamps=word_timestamps,
+        vad_filter=request.app.state.settings.vad_filter if vad_filter is None else vad_filter,
     )
     return _respond(
         result,
@@ -145,6 +151,7 @@ def create_transcription(
         list[Granularity] | None,
         Form(alias="timestamp_granularities[]", description="Only used with `verbose_json`"),
     ] = None,
+    vad_filter: VadField = None,
 ):
     """
     Transcribe audio into the input language. Works like OpenAI's
@@ -161,6 +168,7 @@ def create_transcription(
         response_format=response_format,
         temperature=temperature,
         granularities=timestamp_granularities or ["segment"],
+        vad_filter=vad_filter,
     )
 
 
@@ -173,6 +181,7 @@ def create_translation(
     prompt: PromptField = None,
     response_format: FormatField = "json",
     temperature: TemperatureField = 0,
+    vad_filter: VadField = None,
 ):
     """
     Translate audio into English. Works like OpenAI's
@@ -189,4 +198,5 @@ def create_translation(
         response_format=response_format,
         temperature=temperature,
         granularities=["segment"],
+        vad_filter=vad_filter,
     )

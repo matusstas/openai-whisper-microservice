@@ -13,6 +13,7 @@ services:
       PRELOAD_MODELS: ${PRELOAD_MODELS:-}
       MAX_LOADED_MODELS: ${MAX_LOADED_MODELS:-1}
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-200}
+      VAD_FILTER: ${VAD_FILTER:-false}
       API_KEY: ${API_KEY:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-*}
     volumes:
