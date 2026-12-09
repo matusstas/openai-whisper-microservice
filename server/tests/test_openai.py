@@ -161,3 +161,25 @@ def test_vad_clips_end_inside_audio(client, install, wav, fake_models, monkeypat
     files = {"file": ("a.wav", wav)}
     client.post("/v1/audio/transcriptions", data={"model": "tiny", "vad_filter": "true"}, files=files)
     assert fake_models["tiny"].calls[0]["clip_timestamps"] == [0.2, 0.5]
+
+
+def test_empty_fields_count_as_not_sent(client, install, wav, fake_models):
+    # Swagger UI sends optional fields as empty values when the user leaves them alone
+    install("tiny")
+    data = {
+        "model": "tiny",
+        "language": "",
+        "prompt": "",
+        "vad_filter": "",
+        "timestamp_granularities[]": "",
+        "response_format": "verbose_json",
+    }
+    response = client.post("/v1/audio/transcriptions", data=data, files={"file": ("a.wav", wav)})
+    assert response.status_code == 200
+    body = response.json()
+    assert "segments" in body
+    assert "words" not in body
+    call = fake_models["tiny"].calls[0]
+    assert call["language"] is None
+    assert call["initial_prompt"] is None
+    assert "clip_timestamps" not in call

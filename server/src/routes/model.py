@@ -23,6 +23,12 @@ WRITERS = {
 
 LanguageCode = Literal[tuple(sorted(whisper.tokenizer.LANGUAGES))]
 
+# Swagger UI's "Try it out" fills optional form fields that have no default with
+# sample values (the first language, `true`, the text "string") and sends them.
+# An empty default in the OpenAPI schema keeps those fields empty, and FastAPI
+# treats an empty form value the same as a field that was not sent.
+EMPTY_IN_DOCS = {"default": ""}
+
 
 class Detail(BaseModel):
     detail: str
@@ -145,11 +151,17 @@ def transcribe_audio(
     format: Annotated[Literal["json", "srt", "tsv", "txt", "vtt"], Form()],
     file: Annotated[UploadFile, File()],
     models: Manager,
-    language_code: Annotated[LanguageCode | None, Form(description="Leave empty to detect the language")] = None,
-    initial_prompt: Annotated[str | None, Form(max_length=1000)] = None,
+    language_code: Annotated[
+        LanguageCode | None,
+        Form(description="Leave empty to detect the language", json_schema_extra=EMPTY_IN_DOCS),
+    ] = None,
+    initial_prompt: Annotated[str | None, Form(max_length=1000, json_schema_extra=EMPTY_IN_DOCS)] = None,
     vad_filter: Annotated[
         bool | None,
-        Form(description="Transcribe only parts with speech (Silero VAD), the default is VAD_FILTER"),
+        Form(
+            description="Transcribe only parts with speech (Silero VAD), the default is VAD_FILTER",
+            json_schema_extra=EMPTY_IN_DOCS,
+        ),
     ] = None,
 ):
     """
