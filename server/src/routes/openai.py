@@ -10,11 +10,12 @@ from typing import Annotated, Literal
 import whisper
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import PlainTextResponse
+from pydantic import BeforeValidator
 from whisper.utils import WriteSRT, WriteVTT
 
 from src.audio import load_audio
 from src.dependencies import Manager
-from src.routes.model import Detail, LanguageCode
+from src.routes.model import EMPTY_IN_DOCS, Detail, LanguageCode
 from src.transcription import DEFAULT_TEMPERATURE, render, transcribe
 
 router = APIRouter(prefix="/v1/audio", tags=["OpenAI compatible"])
@@ -45,7 +46,10 @@ ModelField = Annotated[
     str,
     Form(description="Whisper model name, for example `turbo`. `whisper-1` means the server's DEFAULT_MODEL."),
 ]
-PromptField = Annotated[str | None, Form(max_length=1000, description="Text to guide the style or vocabulary")]
+PromptField = Annotated[
+    str | None,
+    Form(max_length=1000, description="Text to guide the style or vocabulary", json_schema_extra=EMPTY_IN_DOCS),
+]
 FormatField = Annotated[ResponseFormat, Form()]
 TemperatureField = Annotated[
     float,
@@ -53,8 +57,16 @@ TemperatureField = Annotated[
 ]
 VadField = Annotated[
     bool | None,
-    Form(description="Transcribe only parts with speech (Silero VAD). Not part of OpenAI's API, default is VAD_FILTER"),
+    Form(
+        description="Transcribe only parts with speech (Silero VAD). Not part of OpenAI's API, default is VAD_FILTER",
+        json_schema_extra=EMPTY_IN_DOCS,
+    ),
 ]
+
+
+def _drop_empty(values: list[str] | None) -> list[str] | None:
+    # Swagger UI sends an empty `timestamp_granularities[]` when nothing is selected
+    return [value for value in values if value != ""] if values else values
 
 
 def _resolve_model(request: Request, model: str) -> str:
@@ -143,13 +155,21 @@ def create_transcription(
     models: Manager,
     file: Annotated[UploadFile, File()],
     model: ModelField,
-    language: Annotated[LanguageCode | None, Form(description="ISO-639-1 code, detected when empty")] = None,
+    language: Annotated[
+        LanguageCode | None,
+        Form(description="ISO-639-1 code, detected when empty", json_schema_extra=EMPTY_IN_DOCS),
+    ] = None,
     prompt: PromptField = None,
     response_format: FormatField = "json",
     temperature: TemperatureField = 0,
     timestamp_granularities: Annotated[
         list[Granularity] | None,
-        Form(alias="timestamp_granularities[]", description="Only used with `verbose_json`"),
+        BeforeValidator(_drop_empty),
+        Form(
+            alias="timestamp_granularities[]",
+            description="Only used with `verbose_json`",
+            json_schema_extra={"default": []},
+        ),
     ] = None,
     vad_filter: VadField = None,
 ):

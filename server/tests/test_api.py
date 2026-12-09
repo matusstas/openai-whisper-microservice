@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import whisper
 
 from src.config import Settings
@@ -116,6 +118,41 @@ def test_transcript_vad_filter(client, install, wav, fake_models, monkeypatch):
     response = client.post("/model/tiny/transcript", data=transcript_form(vad_filter="true"), files=files)
     assert response.status_code == 200
     assert fake_models["tiny"].calls[1]["clip_timestamps"] == [0.2, 0.9]
+
+
+def test_transcript_empty_fields_count_as_not_sent(make_client, settings, install, wav, fake_models, monkeypatch):
+    # Swagger UI sends optional fields as empty values when the user leaves them alone
+    monkeypatch.setattr("src.transcription.speech_clips", lambda audio: [(0.2, 0.9)])
+    install("tiny")
+    files = {"file": ("a.wav", wav)}
+    data = transcript_form(language_code="", initial_prompt="", vad_filter="")
+
+    response = make_client(settings).post("/model/tiny/transcript", data=data, files=files)
+    assert response.status_code == 200
+    call = fake_models["tiny"].calls[0]
+    assert call["language"] is None
+    assert call["initial_prompt"] is None
+    assert "clip_timestamps" not in call
+
+    # an empty vad_filter falls back to VAD_FILTER (a new client loads a new fake model)
+    response = make_client(replace(settings, vad_filter=True)).post("/model/tiny/transcript", data=data, files=files)
+    assert response.status_code == 200
+    assert fake_models["tiny"].calls[-1]["clip_timestamps"] == [0.2, 0.9]
+
+
+def test_docs_leave_optional_fields_empty(client):
+    # without a default Swagger UI fills in "af", "string" and true and sends them
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+    optional = {
+        "Body_transcribe_audio_model__model_name__transcript_post": ["language_code", "initial_prompt", "vad_filter"],
+        "Body_create_transcription_v1_audio_transcriptions_post": ["language", "prompt", "vad_filter"],
+        "Body_create_translation_v1_audio_translations_post": ["prompt", "vad_filter"],
+    }
+    for schema, fields in optional.items():
+        for field in fields:
+            assert schemas[schema]["properties"][field]["default"] == "", f"{schema}.{field}"
+    transcriptions = schemas["Body_create_transcription_v1_audio_transcriptions_post"]["properties"]
+    assert transcriptions["timestamp_granularities[]"]["default"] == []
 
 
 def test_transcript_file_formats(client, install, wav):

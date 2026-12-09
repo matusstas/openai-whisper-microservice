@@ -125,7 +125,7 @@ Open http://localhost/docs in your browser. Every endpoint has a **Try it out** 
 
 ![The transcript endpoint in the interactive API docs, filled in to turn audio.mp3 into SRT subtitles with the tiny model](docs/swagger.png)
 
-Two fields need a look before you press Execute. The page preselects `af` (Afrikaans) for `language_code`, so switch it to `--` to let Whisper detect the language. It also preselects `true` for `vad_filter`, which turns on [voice activity detection](#voice-activity-detection). The result comes back as a file, open it with the **Download file** link under *Response body*.
+Optional fields you leave empty (`--`) use the defaults: the language is detected and [voice activity detection](#voice-activity-detection) follows `VAD_FILTER`. The result comes back as a file, open it with the **Download file** link under *Response body*.
 
 ### Already using the OpenAI SDK?
 
