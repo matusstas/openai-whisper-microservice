@@ -246,8 +246,9 @@ https://hub.docker.com/r/matusstas/openai-whisper-microservice
 
 | Tag | Description |
 |-----|-------------|
-| `latest`, `2.0.0` | CPU, runs anywhere (amd64 and arm64, so Apple Silicon too) |
-| `latest-gpu`, `2.0.0-gpu` | NVIDIA GPU, amd64 only, needs NVIDIA driver 580 or newer |
+| `latest`, `2.1.0` | CPU, runs anywhere (amd64 and arm64, so Apple Silicon too) |
+| `latest-gpu`, `2.1.0-gpu` | NVIDIA GPU, amd64 only, needs NVIDIA driver 580 or newer |
+| `2.0.0`, `2.0.0-gpu` | Previous version, without [voice activity detection](#voice-activity-detection) |
 | `1.0.0` | Old version, see [Upgrading from 1.x](#upgrading-from-1x) |
 
 CPU:
