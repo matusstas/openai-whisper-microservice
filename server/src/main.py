@@ -20,7 +20,7 @@ from src.routes.model import router as model_router
 from src.routes.openai import router as openai_router
 from src.security import require_api_key
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 logger = logging.getLogger("src")
 
