@@ -6,16 +6,146 @@
 ![license](https://img.shields.io/github/license/matusstas/openai-whisper-microservice)
 ![last commit](https://img.shields.io/badge/last%20commit-december%202026-green)
 
-Self-hosted speech-to-text microservice built on [OpenAI Whisper](https://github.com/openai/whisper). It runs in Docker, on CPU or NVIDIA GPU, and gives you a REST API to download models, detect the language of a recording and transcribe or translate audio into text or subtitles (SRT, VTT).
+**Turn audio and video files into text and subtitles, on your own server.**
 
-It also provides the same audio endpoints as OpenAI's API (`/v1/audio/transcriptions` and `/v1/audio/translations`), so you can use the official OpenAI SDKs or any OpenAI-compatible tool and just point it at your own server.
+A self-hosted speech-to-text service built on [OpenAI Whisper](https://github.com/openai/whisper). Run it in Docker, send it a file over HTTP and get back plain text, SRT/VTT subtitles or JSON with timestamps. Your audio never leaves your server.
 
-The authors claim that Whisper is a general-purpose speech recognition model. It is trained on a large dataset of diverse audio and is also a multitasking model that can perform multilingual speech recognition, speech translation, and language identification.
+![Downloading a model and turning audio.mp3 into SRT subtitles with two curl commands](docs/demo.gif)
 
-A Transformer sequence-to-sequence model is trained on various speech processing tasks, including multilingual speech recognition, speech translation, spoken language identification, and voice activity detection. These tasks are jointly represented as a sequence of tokens to be predicted by the decoder, allowing a single model to replace many stages of a traditional speech-processing pipeline. The multitask training format uses a set of special tokens that serve as task specifiers or classification targets.
+<sub>Real output from the `tiny` model for the [`audio.mp3`](audio.mp3) sample in this repository (25 seconds of speech, transcribed in about 2 seconds on an Apple Silicon CPU).</sub>
+
+## What you can do with it
+
+* **Transcribe** speech into text in 100 languages, or let Whisper detect the language for you
+* **Translate** speech from any of those languages into English
+* **Make subtitles** (`srt`, `vtt`) for videos, or get `txt`, `tsv` and JSON with segment and word timestamps
+* **Use any audio or video format** that ffmpeg can read: mp3, wav, m4a, ogg, flac, mp4, mkv, ...
+* **Swap it in for OpenAI's API**: it has the same `/v1/audio/transcriptions` and `/v1/audio/translations` endpoints, so the official OpenAI SDKs and other OpenAI-compatible tools work if you just change the base URL
+* **Run it on a CPU or an NVIDIA GPU**, on Linux, Windows or macOS (Apple Silicon too)
+
+## How it works
+
+```mermaid
+flowchart LR
+    client["Your app, curl,<br/>OpenAI SDK or browser"]
+    api["Whisper API<br/>Docker container"]
+    models[("models volume<br/>downloaded once")]
+    out["Text, subtitles<br/>or JSON"]
+
+    client -- "audio or video file" --> api
+    models -. "loaded into memory" .-> api
+    api -- "response" --> out
+```
+
+1. You start the container. It comes with no models, so the image stays small.
+2. You download the Whisper model you want once. It's saved in a Docker volume and survives restarts.
+3. You send files to the API and get the result back in the same HTTP response.
+
+## Contents
+
+* [Quick start](#quick-start)
+* [Which model should I use?](#which-model-should-i-use)
+* [Installation options](#installation-options)
+* [Configuration](#configuration)
+* [Endpoints](#endpoints)
+* [Upgrading from 1.x](#upgrading-from-1x)
+* [Development](#development)
 
 
-## Available models and languages
+# Quick start
+
+You need [Docker](https://docs.docker.com/get-docker/). Nothing else, no Python, no ffmpeg.
+
+### 1. Start the server
+
+```bash
+git clone https://github.com/matusstas/openai-whisper-microservice.git
+cd openai-whisper-microservice
+docker compose up -d --build
+```
+
+The first build takes a few minutes. Check that it's running:
+
+```bash
+curl http://localhost/health
+```
+
+```json
+{"status":"ok"}
+```
+
+### 2. Download a model
+
+`tiny` is only 75 MB, so it's a good choice for trying things out. For real use pick a bigger one, see [Which model should I use?](#which-model-should-i-use)
+
+```bash
+curl -X POST "http://localhost/model?model_name=tiny"
+```
+
+The download runs in the background. When it's done, the model shows up in this list:
+
+```bash
+curl http://localhost/models-downloaded
+```
+
+```json
+["tiny"]
+```
+
+### 3. Transcribe a file
+
+Use the sample [`audio.mp3`](audio.mp3) from this repository or any file of your own:
+
+```bash
+curl http://localhost/model/tiny/transcript \
+  -F task=transcribe \
+  -F media_type=text/plain \
+  -F format=srt \
+  -F file=@audio.mp3
+```
+
+You get subtitles back:
+
+```
+1
+00:00:00,000 --> 00:00:10,640
+I found that nothing in life is worthwhile unless you take risks. Nothing. Nelson Mandela said,
+
+2
+00:00:10,640 --> 00:00:17,760
+there is no passion to be found, playing small, unsettling for a life that's less than the
+...
+```
+
+Change `format=srt` to `txt` for plain text or `vtt` for web subtitles, and `task=transcribe` to `translate` to get English. Bigger models make fewer mistakes: `tiny` wrote "applying the college" at the end, bigger models get "applying to college".
+
+### Prefer clicking to typing?
+
+Open http://localhost/docs in your browser. Every endpoint has a **Try it out** button: fill in the form, choose a file and press **Execute**.
+
+![The transcript endpoint in the interactive API docs, filled in to turn audio.mp3 into SRT subtitles with the tiny model](docs/swagger.png)
+
+Two fields need a look before you press Execute. The page preselects `af` (Afrikaans) for `language_code`, so switch it to `--` to let Whisper detect the language. It also preselects `true` for `vad_filter`, which turns on [voice activity detection](#voice-activity-detection). The result comes back as a file, open it with the **Download file** link under *Response body*.
+
+### Already using the OpenAI SDK?
+
+Point it at your server. The model name `whisper-1` is mapped to `DEFAULT_MODEL` (`turbo` by default, so download that one first), and you can also pass any model name from the [table below](#which-model-should-i-use).
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost/v1", api_key="your API_KEY or anything if it's not set")
+
+with open("audio.mp3", "rb") as audio:
+    transcript = client.audio.transcriptions.create(model="whisper-1", file=audio)
+
+print(transcript.text)
+```
+
+
+# Which model should I use?
+
+**Short answer: `turbo`.** It's almost as accurate as `large` and much faster. If you need to *translate*, use `medium` or `large` instead, because `turbo` was not trained for translation. On a CPU without a GPU, start with `base` or `small` and go up if the quality isn't good enough.
 
 There are six model sizes, four with English-only versions, offering speed and accuracy tradeoffs. Below are the names of the available models and their approximate memory requirements and relative speed.
 
@@ -28,20 +158,26 @@ There are six model sizes, four with English-only versions, offering speed and a
 | large  |   1550 M   |        N/A         |      `large`       |    ~10 GB     |       1x       |
 | turbo  |   809 M    |        N/A         |      `turbo`       |     ~6 GB     |      ~8x       |
 
-`large` is the same model as `large-v3` and `turbo` is the same as `large-v3-turbo`. Older `large-v1` and `large-v2` are available too. `turbo` is a good default: it's almost as accurate as `large` and much faster, but it was not trained for translation, so use `medium` or `large` if you need to translate.
+`large` is the same model as `large-v3` and `turbo` is the same as `large-v3-turbo`. Older `large-v1` and `large-v2` are available too.
 
 The `.en` models for English-only applications tend to perform better, especially for the `tiny.en` and `base.en` models. The difference becomes less significant for the `small.en` and `medium.en` models.
 
 Whisper's performance varies widely depending on the language. More WER and BLEU scores for the different models and datasets can be found in Appendix D in [the paper](https://arxiv.org/abs/2212.04356).
 
-## Original repository
+## About Whisper
 
-https://github.com/openai/whisper
+Whisper is a general-purpose speech recognition model from OpenAI. It is trained on a large dataset of diverse audio and is also a multitasking model that can perform multilingual speech recognition, speech translation, and language identification.
+
+A Transformer sequence-to-sequence model is trained on various speech processing tasks, including multilingual speech recognition, speech translation, spoken language identification, and voice activity detection. These tasks are jointly represented as a sequence of tokens to be predicted by the decoder, allowing a single model to replace many stages of a traditional speech-processing pipeline. The multitask training format uses a set of special tokens that serve as task specifiers or classification targets.
+
+Original repository: https://github.com/openai/whisper
 
 
-# Run
+# Installation options
 
 ## CPU
+
+This is the [Quick start](#quick-start) setup:
 
 ```bash
 git clone https://github.com/matusstas/openai-whisper-microservice.git
@@ -49,7 +185,7 @@ cd openai-whisper-microservice
 docker compose up -d --build
 ```
 
-The API is then available at http://localhost and the Swagger documentation at http://localhost/docs
+The API is then available at http://localhost and the interactive documentation at http://localhost/docs
 
 ## NVIDIA GPU
 
@@ -70,37 +206,7 @@ docker run -d -p 80:80 -v whisper-models:/models whisper-api
 
 For the GPU image add `--build-arg TORCH_VARIANT=cu132` to the build and `--gpus all` to the run command.
 
-
-# Quick start
-
-Download a model first. This runs in the background, `GET /models-downloaded` tells you when it's done.
-
-```bash
-curl -X POST "http://localhost/model?model_name=turbo"
-```
-
-Transcribe a file into subtitles:
-
-```bash
-curl http://localhost/model/turbo/transcript \
-  -F task=transcribe \
-  -F media_type=text/plain \
-  -F format=srt \
-  -F file=@audio.mp3
-```
-
-Or use the official OpenAI SDK. The model name `whisper-1` is mapped to `DEFAULT_MODEL` (`turbo` by default), you can also pass any model name from the table above.
-
-```python
-from openai import OpenAI
-
-client = OpenAI(base_url="http://localhost/v1", api_key="your API_KEY or anything if it's not set")
-
-with open("audio.mp3", "rb") as audio:
-    transcript = client.audio.transcriptions.create(model="whisper-1", file=audio)
-
-print(transcript.text)
-```
+You can also skip the build and use a ready-made image from [Docker Hub](#docker-hub).
 
 
 # Configuration
